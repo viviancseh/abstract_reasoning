@@ -70,6 +70,8 @@ dependencies = [
     "openneuro-py>=2026.4.1",
     "marimo>=0.23.8",
     "python-dotenv>=1.2.2",
+    "rich-argparse>=1.8.0",
+    "textual>=1.0",
 ]
 
 [tool.uv.sources]
