@@ -5,7 +5,22 @@ No account, token or 1Password access is needed for downloads. The downloader
 uses the public file manifest and requests only the selected files, rather than
 downloading a full archive and discarding unwanted contents.
 
-Run the examples from the repository's `analysis/` directory using its environment.
+## Two ways to run it
+
+**On its own (no analysis environment).** The script declares its four dependencies
+(requests, rich, rich-argparse, textual) in an inline
+[script metadata](https://packaging.python.org/en/latest/specifications/inline-script-metadata/)
+block, so [uv](https://docs.astral.sh/uv/) can run it straight from a fresh clone, in a small
+cached environment, without installing the analysis project (several GB):
+
+```bash
+uv run analysis/scripts/download_dataset.py            # from the repository root
+```
+
+**From the analysis environment.** The same script runs with the analysis Python, which already
+has these libraries. The examples below use this form, from the repository's `analysis/` directory;
+replace `.venv/bin/python scripts/...` with `uv run analysis/scripts/...` to run them standalone.
+
 `download_dataset.py --help` lists the commands; `download_dataset.py <command> --help`
 lists each command's options.
 

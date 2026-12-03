@@ -194,3 +194,32 @@ def test_sort_by_size_puts_the_biggest_first(article, tmp_path):
 def test_no_arguments_without_a_terminal_never_opens_the_browser():
     with patch('ar_analysis.figshare.browser.run', side_effect=AssertionError('no browser in scripts')):
         assert cli.main([]) == 0
+
+
+# ---------------------------------------------------------------- standalone script
+
+def test_standalone_script_declares_every_library_the_downloader_imports():
+    """`uv run download_dataset.py` installs only the script's own dependency block: it must cover the imports."""
+    import ast
+    import re
+    import sys
+    import tomllib
+    from pathlib import Path
+
+    analysis = Path(__file__).resolve().parents[1]
+    script = (analysis / 'scripts/download_dataset.py').read_text()
+    block = re.search(r'^# /// script$\n(.*?)^# ///$', script, re.S | re.M).group(1)
+    meta = tomllib.loads(''.join(line[2:] + '\n' for line in block.splitlines()))
+    declared = {re.split(r'[<>=!~\[ ]', d)[0].lower().replace('_', '-') for d in meta['dependencies']}
+
+    imported = set()
+    for name in ('download', 'cli', 'browser'):
+        tree = ast.parse((analysis / f'src/ar_analysis/figshare/{name}.py').read_text())
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                imported |= {a.name.split('.')[0] for a in node.names}
+            elif isinstance(node, ast.ImportFrom) and node.level == 0:
+                imported.add(node.module.split('.')[0])
+    third_party = {m.replace('_', '-') for m in imported
+                   if m not in sys.stdlib_module_names and m not in ('__future__', 'ar_analysis')}
+    assert third_party == declared
