@@ -19,15 +19,22 @@
     },
     "pattern_IDs": {
         "AAABAAAB": 0,
-        "ABABCDCD": 1,
-        "ABBAABBA": 2,
-        "ABBACDDC": 3,
-        "ABBCABBC": 4,
-        "ABCAABCA": 5,
-        "ABCABCAB": 6,
-        "ABCDDCBA": 7,
-        "ABCDEDCB": 8,
-        "ABCDEEDC": 9,
-        "ABCDEFGH": 10
+        "AABCCDEE": 1,
+        "ABABABAB": 2,
+        "ABABCDCD": 3,
+        "ABACADAE": 4,
+        "ABBAABBA": 5,
+        "ABBACDDC": 6,
+        "ABBCABBC": 7,
+        "ABCAABCA": 8,
+        "ABCABCAB": 9,
+        "ABCADCAE": 10,
+        "ABCDBADC": 11,
+        "ABCDBCEB": 12,
+        "ABCDDCBA": 13,
+        "ABCDEDCB": 14,
+        "ABCDEEDC": 15,
+        "ABCDEFAB": 16,
+        "ABCDEFGH": 17
     }
 }

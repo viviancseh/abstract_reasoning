@@ -3,6 +3,7 @@ from PIL import Image, ImageDraw
 from screeninfo import get_monitors
 from tqdm.auto import tqdm
 import json
+import math
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
@@ -135,14 +136,14 @@ def prepare_sess(
 
         resp_mapping[idx_row] = {k: v for k, v in (zip(allowed_keys, avail_choices))}
 
-    if (remainder := len(sequences) % block_size) != 0:
-        n_blocks = (len(sequences) - remainder) / block_size
-        blocks = np.array_split(sequences[:-remainder], n_blocks)
-        block_trials = sequences.iloc[-remainder:]
-        blocks.append(block_trials)
-        print(f"WARNING: uneven block sizes: {[len(b) for b in blocks]}")
-    else:
-        blocks = np.array_split(sequences, len(sequences) / block_size)
+    # * Spread the trials as evenly as possible over the blocks (block sizes
+    # * differ by at most 1), e.g. 180 trials, block_size 26 -> 7 blocks of
+    # * 26, 26, 26, 26, 26, 25, 25.
+    n_blocks = math.ceil(len(sequences) / block_size)
+    blocks = [
+        sequences.iloc[idx]
+        for idx in np.array_split(np.arange(len(sequences)), n_blocks)
+    ]
 
     trial_blocks = []
 

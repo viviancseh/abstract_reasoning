@@ -90,10 +90,26 @@ def get_sequences(save_dir: Union[str, Path], icons=None, patterns=None):
         ["ABCD EDC", "B"],
         ["ABCA BCA", "B"],
         ["ABCD EFG", "H"],
+        ["ABCA DCA", "E"],
+        ["AABC CDE", "E"],
+        ["ABCD BCE", "B"],
+        ["ABAB ABA", "B"],
+        ["ABCD BAD", "C"],
+        ["ABAC ADA", "E"],
+        ["ABCD EFA", "B"],
     ]
 
+    # * The "?" is placed at two locations: the 3rd (idx 2) and the 8th (idx 7)
+    # * position. Every pattern appears at both, giving 18 x 2 = 36 cells.
+    masked_indices = [2, 7]
+
+    # * Letters that are also defensible answers for a given (pattern, masked
+    # * index), so they are never offered as distractors.
     excluded_distractors = {
-        "ABCDEFGH": ["A", "F", "G"],
+        ("ABCDEFGH", 7): ["A", "F", "G"],
+        ("ABCADCAE", 7): ["B"],
+        ("ABACADAE", 7): ["C"],
+        ("AABCCDEE", 2): ["D"],
     }
 
     save_dir = Path(save_dir / "sequences")
@@ -152,16 +168,23 @@ def get_sequences(save_dir: Union[str, Path], icons=None, patterns=None):
     selected_combs = pd.DataFrame(selected_rows, columns=cols)
     selected_combs.to_csv(save_dir / "all_combinations.csv", index=False)
 
-    n_per_pattern = 20
+    # * 25 trials per cell over 5 sessions -> 5 per cell per session,
+    # * i.e. 36 cells x 5 = 180 trials per session, 900 in total.
+    n_per_cell = 5
     n_sessions = 5
-    # solution_inds = [-1] * (len(patterns) * n_per_pattern)
-    solution_idx = 7
+    n_per_pattern = n_per_cell * len(masked_indices)
 
     sequences = []
 
     for i in range(n_sessions):
         sequences_i = selected_combs.groupby("pattern").sample(n_per_pattern)
         selected_combs.drop(sequences_i.index, inplace=True)
+
+        # * Split each pattern's (randomly sampled) sequences evenly over the
+        # * masked positions; no icon sequence is reused across cells.
+        cell_masked_idx = (
+            sequences_i.groupby("pattern").cumcount() // n_per_cell
+        ).map(dict(enumerate(masked_indices)))
 
         patterns = sequences_i.pop("pattern")
         choice_cols = [f"choice{i + 1}" for i in range(4)] + [
@@ -175,12 +198,13 @@ def get_sequences(save_dir: Union[str, Path], icons=None, patterns=None):
         for idx, seq in sequences_i.iterrows():
             seq = list(seq)
             unique_items = list(set(seq))
+            solution_idx = int(cell_masked_idx[idx])
             solution = seq[solution_idx]
 
             pattern = pattern_IDs_inv[patterns[idx]]
             excluded = [
                 seq[pattern.index(letter)]
-                for letter in excluded_distractors.get(pattern, [])
+                for letter in excluded_distractors.get((pattern, solution_idx), [])
             ]
 
             n = len(unique_items)
@@ -258,7 +282,7 @@ def get_practice_sequences(save_dir: Union[str, Path], icons=None, n_practice=2)
         "tilde",
     ]
 
-    # * Deliberately different from the 11 real experiment patterns, so
+    # * Deliberately different from the 18 real experiment patterns, so
     # * practice trials never preview an actual test pattern.
     patterns = [
         ["AABB AAB", "B"],

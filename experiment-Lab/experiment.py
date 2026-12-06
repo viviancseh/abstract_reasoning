@@ -4,6 +4,8 @@ from psychopy import visual, core, event, monitors, gui
 from string import ascii_letters, digits
 import sys
 import json
+import zlib
+import math
 from icecream import ic
 import numpy as np
 import pandas as pd
@@ -53,7 +55,9 @@ img_dir = wd / "images"
 with open(config_dir / "experiment_config.json") as f:
     exp_config = json.load(f)
 
-block_size = 20
+# * Number of pauses (block breaks) per session -> n_pauses + 1 blocks.
+# * With 180 trials: 7 blocks of 26, 26, 26, 26, 26, 25, 25.
+n_pauses = 6
 
 timings = exp_config["global"]["timings"]
 
@@ -628,9 +632,9 @@ def run_trial(
 
     record_event("trial_start", eeg_device, eye_tracker)
 
-    # * Wait 1 second after the `trial_start` event, this is in addition to the 
-    # * random intertrial_interval (`iti`)
-    core.wait(1)
+    # * Fixed part of the inter-trial gap: wait 0.5 s after the `trial_start`
+    # * event, in addition to the random intertrial_interval (`iti`, 0-0.5 s)
+    core.wait(0.5)
     win_flip(win)
 
     # * Displaying Sequence items one by one
@@ -741,8 +745,11 @@ def run_trial(
     trial_data = {
         # "trial_idx": trialN,
         "subj_id": sess_info["subj_id"],
+        "sess": sess_info["sess"],
         "trial_type": trial["trial_type"],
         "item_id": trial["item_id"],
+        "trial_position": trial.get("trial_position"),
+        "masked_idx": trial["masked_idx"],
         "trial_onset_time": trial_onset_time,
         "series_end_time": series_end_time,
         "choice_onset_time": choice_onset_time,
@@ -847,8 +854,13 @@ def init_experiment(
     sequences = pd.read_csv(sequences_file, dtype=str)
     n_sequences = len(sequences)
 
-    np.random.seed(rand_seed)
-    sequences = sequences.sample(frac=1, random_state=rand_seed)
+    # * Every participant gets the same trials (the session file), but in a
+    # * participant-specific order. The seed is derived from subject + session
+    # * IDs so the order is reproducible, and it is saved in the sess_info json.
+    order_seed = zlib.crc32(f'{sess_info["subj_id"]}-{sess_info["sess"]}'.encode())
+    sess_info["order_seed"] = order_seed
+    sequences = sequences.sample(frac=1, random_state=order_seed)
+    sequences["trial_position"] = range(1, len(sequences) + 1)
 
     sequences["item_id"] = sequences["item_id"].astype(int)
     sequences["masked_idx"] = sequences["masked_idx"].astype(int)
@@ -874,13 +886,14 @@ def init_experiment(
         sequences=sequences,
         allowed_keys=allowed_keys,
         window_size=window_size,
-        block_size=block_size,
+        block_size=math.ceil(len(sequences) / (n_pauses + 1)),
     )
 
     # * Delete dataframes to free up memory
     del sequences, practice_sequences
 
     n_blocks = len(trial_blocks)
+    assert n_blocks == n_pauses + 1, f"Expected {n_pauses + 1} blocks, got {n_blocks}"
     trial_blocks = (block for block in trial_blocks)
 
     sess_info.update({"window_size": window_size, "img_size": img_size, "Notes": ""})
@@ -999,7 +1012,9 @@ def run_trials(
         fix_cross.draw()
         win_flip(win)
 
-        intertrial_time = rng.integers(iti[0], iti[1] + 1, size=1)[0]
+        # * Random part of the inter-trial gap: uniform between iti[0] and
+        # * iti[1] seconds (0-0.5 s). The fixed 0.5 s is added in run_trial().
+        intertrial_time = float(rng.uniform(iti[0], iti[1]))
 
         intertrial_press = event.waitKeys(
             maxWait=intertrial_time, keyList=["escape"], clearEvents=True

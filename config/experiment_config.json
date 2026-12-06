@@ -5,12 +5,12 @@
     "timings": {
       "feedback_duration": 4,
       "intertrial_interval": [
-        1,
-        3
+        0,
+        0.5
       ],
       "pres_duration": 0.6,
       "pre_pres_duration": null,
-      "resp_window": 12
+      "resp_window": 20
     },
     "pattern_IDs": {
       "AAAAAAAA": 0,
