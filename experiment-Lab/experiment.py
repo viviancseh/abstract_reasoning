@@ -15,7 +15,13 @@ from collections import namedtuple
 import code
 import traceback
 from setup import prepare_images
-from utils import prepare_sess, get_monitors_info, invert_dict, get_timestamp
+from utils import (
+    prepare_sess,
+    get_monitors_info,
+    invert_dict,
+    get_timestamp,
+    get_stim_layout,
+)
 from devices import EEGcap, EyeTracker
 
 
@@ -87,7 +93,6 @@ refresh_rate = exp_config["lab"]["monitor"].get("refresh_rate")
 # * ####################################################################################
 messages = {
     "welcome": Path("instructions/welcome_msg.png"),
-    "et_calibration": "Press enter twice to start the eye tracker calibration",
     "practice_start": (
         "Practice Round\n\n"
         "Let's start with a few practice problems.\n"
@@ -315,6 +320,166 @@ def show_msg(
         pressed_key = event.waitKeys(keyList=keys)
         win_flip(win)
         return pressed_key
+
+
+def show_live_gaze(
+    win: visual.Window,
+    eye_tracker: EyeTracker,
+    layout: List[dict],
+    exit_key: str = "escape",
+) -> None:
+    """Live gaze view on the task layout, to check calibration before the experiment.
+
+    Draws an empty box (with a centre cross) at every image position of the task,
+    a red dot at the current gaze position, and highlights the box being looked at.
+    No task images are shown. The dot is hidden while tracking is lost (see
+    `EyeTracker.get_gaze`). Press `exit_key` to leave.
+
+    Gaze samples are streamed without being saved to the EDF file.
+
+    Args:
+        win: the PsychoPy window ("pix" units).
+        eye_tracker: the EyeTracker; in dummy mode the mouse stands in for gaze.
+        layout: output of `utils.get_stim_layout` (box names, centres and sizes).
+        exit_key: key that leaves the view.
+    """
+    box_color, hit_color = (0.6, 0.6, 0.6), (-0.6, 0.8, -0.6)  # * light grey, green
+    cross_len = 20
+
+    boxes, crosses = [], []
+    for stim in layout:
+        (x, y), (w, h) = stim["pos"], stim["size"]
+        boxes.append(
+            visual.Rect(
+                win,
+                width=w,
+                height=h,
+                pos=(x, y),
+                lineColor=box_color,
+                fillColor=None,
+                lineWidth=3,
+            )
+        )
+        crosses.append(
+            visual.ShapeStim(
+                win,
+                vertices=[
+                    (x - cross_len / 2, y), (x + cross_len / 2, y), (x, y),
+                    (x, y - cross_len / 2), (x, y + cross_len / 2),
+                ],
+                closeShape=False,
+                lineColor=box_color,
+                lineWidth=2,
+            )
+        )
+
+    gaze_dot = visual.Circle(win, radius=12, fillColor="red", lineColor="red")
+    # * "norm" units: independent of the window size (and of retina scaling)
+    status = visual.TextStim(
+        win, text="", units="norm", pos=(0, -0.92), height=0.05, wrapWidth=1.9,
+        color="white",
+    )
+    source = "MOUSE (dummy tracker)" if eye_tracker.is_dummy else "eye tracker"
+
+    def box_index(gaze):
+        """Index of the box containing `gaze`, or None."""
+        for i, stim in enumerate(layout):
+            (x, y), (w, h) = stim["pos"], stim["size"]
+            if abs(gaze[0] - x) <= w / 2 and abs(gaze[1] - y) <= h / 2:
+                return i
+        return None
+
+    win.mouseVisible = False
+    event.clearEvents()
+    eye_tracker.start_gaze_stream()
+    try:
+        while not event.getKeys(keyList=[exit_key]):
+            gaze = eye_tracker.get_gaze(win)
+            hit = box_index(gaze) if gaze is not None else None
+
+            for i, (box, cross) in enumerate(zip(boxes, crosses)):
+                color = hit_color if i == hit else box_color
+                box.lineColor = color
+                cross.lineColor = color
+                box.draw()
+                cross.draw()
+
+            if gaze is None:
+                gaze_text = "NO GAZE (tracking lost)"
+            else:
+                gaze_dot.pos = gaze
+                gaze_dot.draw()
+                name = layout[hit]["name"] if hit is not None else "-"
+                gaze_text = f"gaze ({gaze[0]:.0f}, {gaze[1]:.0f})  box: {name}"
+
+            status.text = f"Live gaze [{source}]   {gaze_text}   |   {exit_key.upper()}: back"
+            status.draw()
+            win.flip()
+    finally:
+        eye_tracker.stop_gaze_stream()
+        win.flip()
+
+
+def eye_tracker_menu(
+    win: visual.Window,
+    eye_tracker: EyeTracker,
+    layout: List[dict],
+) -> str:
+    """Experimenter menu before the experiment: calibrate and check gaze, in any order.
+
+    Keys:
+        C: EyeLink setup (camera, calibration, validation), as before
+        G: live gaze view on the task layout (`show_live_gaze`); Escape returns here
+        Space: start the experiment (recording starts afterwards, as before)
+        Q: quit without starting
+
+    Returns:
+        "start" or "quit".
+    """
+    keys = {"c": "calibrate", "g": "gaze", "space": "start", "q": "quit"}
+    n_calibrations, n_gaze_checks = 0, 0
+    source = "DUMMY: mouse stands in for gaze" if eye_tracker.is_dummy else "EyeLink"
+
+    menu_text = visual.TextStim(
+        win, text="", units="norm", height=0.06, wrapWidth=1.8, color="white"
+    )
+
+    while True:
+        status = (
+            f"Calibration/validation sessions: {n_calibrations}    "
+            f"Gaze checks: {n_gaze_checks}"
+        )
+        if n_calibrations == 0:
+            status += "\n(not calibrated yet)"
+        menu_text.text = (
+            f"EYE TRACKER  [{source}]\n\n"
+            "C  -  EyeLink setup: calibrate / validate\n"
+            "       (Enter: camera image, C: calibrate, V: validate, O: back here)\n\n"
+            "G  -  Live gaze check on the task layout\n"
+            "       (ask the participant to look at a few crosses; Escape: back here)\n\n"
+            "SPACE  -  Start the experiment\n\n"
+            "Q  -  Quit\n\n\n"
+            f"{status}"
+        )
+        menu_text.draw()
+        win_flip(win)
+
+        event.clearEvents()
+        choice = keys[event.waitKeys(keyList=list(keys))[0]]
+
+        if choice == "calibrate":
+            eye_tracker.calibrate()
+            n_calibrations += 1
+        elif choice == "gaze":
+            show_live_gaze(win, eye_tracker, layout)
+            n_gaze_checks += 1
+        else:
+            print(
+                f"Eye-tracker menu: {choice} after {n_calibrations} calibration "
+                f"session(s) and {n_gaze_checks} gaze check(s)"
+            )
+            win_flip(win)
+            return choice
 
 
 def show_dialogue() -> dict:
@@ -603,26 +768,24 @@ def run_trial(
     x_pos = trial["x_pos"]
     avail_choices = list(trial["resp_map"].values())
 
+    # * Positions come from the shared layout helper, so the live gaze view draws its
+    # * boxes in exactly the same places as the trial images
+    layout = get_stim_layout(x_pos, y_pos_sequence, y_pos_choices, img_size)
+    n_seq = len(sequence)
+    assert len(layout) == n_seq + len(avail_choices)
+
     # * Load the sequence images for the current trial
     sequence_imgs = []
-    for i, img_name in enumerate(sequence):
+    for img_name, stim in zip(sequence, layout[:n_seq]):
         img_path = images[img_name]
-        img = visual.ImageStim(
-            win,
-            image=img_path,
-            pos=(x_pos["items_set"][i], y_pos_sequence),
-        )
+        img = visual.ImageStim(win, image=img_path, pos=stim["pos"])
         sequence_imgs.append(img)
 
     # * Load the choice images for the current trial
     avail_choices_imgs = []
-    for i, img_name in enumerate(avail_choices):
+    for img_name, stim in zip(avail_choices, layout[n_seq:]):
         img_path = images[img_name]
-        img = visual.ImageStim(
-            win,
-            image=img_path,
-            pos=(x_pos["avail_choice"][i], y_pos_choices),
-        )
+        img = visual.ImageStim(win, image=img_path, pos=stim["pos"])
         avail_choices_imgs.append(img)
 
     all_imgs = sequence_imgs + avail_choices_imgs
@@ -818,7 +981,7 @@ def init_experiment(
 
     my_monitor = monitors.Monitor(
         name=my_monitor["name"],
-        distance=sess_info["eye_screen_dist"] * 10,  # * psychopy requires cm
+        distance=sess_info["eye_screen_dist"] / 10,  # * dialogue: mm; psychopy: cm
     )
     my_monitor.setSizePix(resolution)
     window_size = resolution
@@ -846,6 +1009,12 @@ def init_experiment(
     img_size = Image.open(images[icon_names[0]]).size
 
     assert int(window_size[1] / img_size[1]) >= height_factor, "Window height too small"
+
+    # * Row heights: [choices, sequence]. Computed here (before calibration) so the
+    # * live gaze view can use the task layout
+    y_pos = [-img_size[1], img_size[1]]
+
+    assert all([(pos + img_size[1]) <= window_size[1] for pos in y_pos])
 
     # * Load sequences
     sess_n = int(sess_info["sess"])
@@ -894,6 +1063,12 @@ def init_experiment(
 
     n_blocks = len(trial_blocks)
     assert n_blocks == n_pauses + 1, f"Expected {n_pauses + 1} blocks, got {n_blocks}"
+    # * Task layout for the live gaze check (identical for all trials, see run_trial)
+    y_pos_choices, y_pos_sequence = y_pos
+    et_layout = get_stim_layout(
+        trial_blocks[0][0]["x_pos"], y_pos_sequence, y_pos_choices, img_size
+    )
+
     trial_blocks = (block for block in trial_blocks)
 
     sess_info.update({"window_size": window_size, "img_size": img_size, "Notes": ""})
@@ -938,12 +1113,11 @@ def init_experiment(
     )
     eye_tracker.set_calib_env(win)
 
-    show_msg(
-        win,
-        content=messages["et_calibration"],
-        keys=["return"],
-    )
-    eye_tracker.calibrate()
+    # * Experimenter menu: EyeLink setup and live gaze check, as often as needed
+    if eye_tracker_menu(win, eye_tracker, et_layout) == "quit":
+        record_event("experiment_aborted", eeg_device, eye_tracker)
+        terminate_exp(win, eeg_device, eye_tracker, {}, sess_info, session_dir)
+
     eye_tracker.start_recording()
 
     # * Create a fixation cross stimulus
@@ -968,10 +1142,6 @@ def init_experiment(
             core.wait(0.1)
             record_event("experiment_aborted", eeg_device, eye_tracker)
             terminate_exp(win, eeg_device, eye_tracker, {}, sess_info, session_dir)
-
-    y_pos = [-img_size[1], img_size[1]]
-
-    assert all([(pos + img_size[1]) <= window_size[1] for pos in y_pos])
 
     return (
         win,

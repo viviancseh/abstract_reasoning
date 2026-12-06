@@ -70,6 +70,40 @@ def get_monitors_info():
     return current_monitors
 
 
+def get_stim_layout(
+    x_pos: Dict[str, List[float]],
+    y_pos_sequence: float,
+    y_pos_choices: float,
+    img_size: Tuple[int, int],
+) -> List[Dict]:
+    """Position and size of every image on the trial screen.
+
+    Single source of truth for the task layout, used both to draw the trials and to
+    draw the boxes of the live gaze view. Names follow the analysis code
+    (`get_stim_coords` in analysis/src/ar_analysis/utils/analysis_utils.py):
+    "seq0".."seq7" for the sequence, "choice0".."choice3" for the choices.
+
+    Args:
+        x_pos: a trial's "x_pos" dict, with keys "items_set" and "avail_choice".
+        y_pos_sequence: y-coordinate of the sequence row (PsychoPy pix, centred).
+        y_pos_choices: y-coordinate of the choices row (PsychoPy pix, centred).
+        img_size: (width, height) of the images in pixels.
+
+    Returns:
+        list of {"name": str, "pos": (x, y), "size": (w, h)}, sequence items first,
+        then choices, in screen order (left to right).
+    """
+    layout = [
+        {"name": f"seq{i}", "pos": (x, y_pos_sequence), "size": tuple(img_size)}
+        for i, x in enumerate(x_pos["items_set"])
+    ]
+    layout += [
+        {"name": f"choice{i}", "pos": (x, y_pos_choices), "size": tuple(img_size)}
+        for i, x in enumerate(x_pos["avail_choice"])
+    ]
+    return layout
+
+
 def prepare_sess(
     images: Dict[str, str],
     icons: List[str],

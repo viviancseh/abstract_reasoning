@@ -1,10 +1,10 @@
 from icecream import ic
-from psychopy import parallel, core
+from psychopy import parallel, core, event
 from utils import disable_decorator
 from dataclasses import dataclass, field
 import os
 from pathlib import Path
-from typing import Union
+from typing import Optional, Tuple, Union
 import pylink
 from EyeLinkCoreGraphicsPsychoPy import EyeLinkCoreGraphicsPsychoPy
 from string import ascii_letters, digits
@@ -82,9 +82,21 @@ class EyeTracker:
     # file: str
     device_name: str = field(default="Eyelink1000")
     device_type: str = field(default="EyeTracker")
+    # * Filled in by `setup()`; used to read live gaze (see `get_gaze()`)
+    eye: Optional[str] = field(default=None, init=False)
+    screen_size: Optional[Tuple[int, int]] = field(default=None, init=False)
+    _mouse: Optional[event.Mouse] = field(default=None, init=False, repr=False)
+
+    # * Samples older than this (ms, tracker clock) are treated as tracking loss
+    max_sample_age_ms = 100
 
     def __post_init__(self):
         self.connect()
+
+    @property
+    def is_dummy(self) -> bool:
+        """True when the tracker is disabled (see `disabled_funcs`): no real device."""
+        return not hasattr(self, "device")
 
     @disable_decorator(*disabled_funcs.get("EyeTracker.connect", (False, None)))
     def connect(self) -> None:
@@ -178,6 +190,72 @@ class EyeTracker:
 
         # * Allocate some time for the tracker to cache some samples
         pylink.pumpDelay(100)  # ! We might want this outside of this object / method
+
+    def start_gaze_stream(self) -> None:
+        """Stream samples over the link WITHOUT writing them to the EDF file.
+
+        Used by the live gaze view before the experiment starts, so the preview is
+        not mixed into the experimental data. Call `stop_gaze_stream()` when done.
+        """
+        if self.is_dummy:
+            return
+        self.device.setOfflineMode()
+        # * arguments: sample_to_file, events_to_file, sample_over_link, event_over_link
+        self.device.startRecording(0, 0, 1, 1)
+        pylink.pumpDelay(100)  # * let the tracker cache a few samples
+
+    def stop_gaze_stream(self) -> None:
+        """Stop the preview stream started by `start_gaze_stream()`."""
+        if self.is_dummy:
+            return
+        self.device.stopRecording()
+        self.device.setOfflineMode()
+
+    def get_gaze(self, win) -> Optional[Tuple[float, float]]:
+        """Newest gaze position in PsychoPy coordinates ("pix" units, (0, 0) = centre).
+
+        Returns None when there is no usable sample: tracking loss, blink, the
+        sample is for the other eye, or the newest sample is older than
+        `max_sample_age_ms`. Requires recording or `start_gaze_stream()` to be on.
+
+        Dummy mode (tracker disabled): returns the mouse position, so the live gaze
+        view can be tested without an eye tracker.
+        """
+        if self.is_dummy:
+            if self._mouse is None:
+                self._mouse = event.Mouse(win=win)
+            x, y = self._mouse.getPos()
+            return float(x), float(y)
+
+        sample = self.device.getNewestSample()
+        if sample is None:
+            return None
+
+        if self.device.trackerTime() - sample.getTime() > self.max_sample_age_ms:
+            return None
+
+        # * Only use the eye chosen in the session dialogue (monocular tracking)
+        if self.eye == "left" and sample.isLeftSample():
+            eye_data = sample.getLeftEye()
+        elif self.eye == "right" and sample.isRightSample():
+            eye_data = sample.getRightEye()
+        else:
+            return None
+
+        gaze_x, gaze_y = eye_data.getGaze()
+        if (
+            gaze_x == pylink.MISSING_DATA
+            or gaze_y == pylink.MISSING_DATA
+            or eye_data.getPupilSize() <= 0  # * blink / pupil lost
+        ):
+            return None
+
+        # * EyeLink: (0, 0) = top-left, y down. PsychoPy "pix": (0, 0) = centre, y up.
+        # * Both use the same pixel scale: `setup()` gives the tracker the window size
+        # * in PsychoPy units (halved on a Mac retina display, where `win.size` counts
+        # * physical pixels), so only the origin and the y direction change
+        el_width, el_height = self.screen_size
+        return gaze_x - el_width / 2, el_height / 2 - gaze_y
 
     @disable_decorator(*disabled_funcs.get("EyeTracker.draw_boxes", (False, None)))
     def draw_boxes(self):
@@ -413,6 +491,10 @@ class EyeTracker:
         if use_retina:
             scn_width = int(scn_width / 2.0)
             scn_height = int(scn_height / 2.0)
+
+        # * Remember what the tracker was told, to convert live gaze (`get_gaze()`)
+        self.eye = eye
+        self.screen_size = (scn_width, scn_height)
 
         # * Pass the display pixel coordinates (left, top, right, bottom) to the tracker
         # * see the EyeLink Installation Guide, "Customizing Screen Settings"
