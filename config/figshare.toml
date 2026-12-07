@@ -1,0 +1,30 @@
+# Default non-secret settings for ar_analysis.figshare.api.
+# Keep credentials in FIGSHARE_TOKEN, FIGSHARE_TOKEN_REF, or .secrets.
+
+base_url = "https://api.figshare.com/v2"
+article_id = 29573534
+
+# Network and transfer behavior.
+chunk_size = 1048576
+request_timeout = 60
+rate_limit_retries = 6
+rate_limit_backoff_seconds = 30
+upload_retries = 3
+upload_workers = 1
+
+# Relative paths are resolved from the repository root.
+log_dir = "analysis/src/ar_analysis/figshare/logs"
+
+# Figshare private-file statuses.
+remote_file_complete_statuses = ["available"]
+remote_file_pending_statuses = ["ic_checking"]
+
+# Local files/directories ignored during upload collection.
+exclude_names = [".DS_Store", "Thumbs.db"]
+exclude_dirs = [
+    ".git",
+    ".mypy_cache",
+    ".pytest_cache",
+    ".ruff_cache",
+    "__pycache__",
+]
